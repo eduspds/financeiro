@@ -3,6 +3,7 @@ import {
   NotFoundException,
   UnauthorizedException,
 } from '@nestjs/common';
+import { Prisma } from '../generated/prisma/client';
 import { SpaceRole, SpaceType } from '../generated/prisma/enums';
 import type { UserModel } from '../generated/prisma/models/User';
 import { PrismaService } from '../prisma/prisma.service';
@@ -49,44 +50,57 @@ export class AuthService {
         ? decoded.picture.trim()
         : null;
 
-    const existingByUid = await this.prisma.user.findUnique({
-      where: { firebaseUid: decoded.uid },
-    });
+    try {
+      const existingByUid = await this.prisma.user.findUnique({
+        where: { firebaseUid: decoded.uid },
+      });
 
-    if (existingByUid) {
-      return this.prisma.user.update({
-        where: { id: existingByUid.id },
+      if (existingByUid) {
+        return await this.prisma.user.update({
+          where: { id: existingByUid.id },
+          data: {
+            email,
+            name,
+            avatarUrl,
+          },
+        });
+      }
+
+      const existingByEmail = await this.prisma.user.findUnique({
+        where: { email },
+      });
+
+      if (existingByEmail) {
+        return await this.prisma.user.update({
+          where: { id: existingByEmail.id },
+          data: {
+            firebaseUid: decoded.uid,
+            name,
+            avatarUrl,
+          },
+        });
+      }
+
+      return await this.prisma.user.create({
         data: {
+          firebaseUid: decoded.uid,
           email,
           name,
           avatarUrl,
         },
       });
+    } catch (error) {
+      if (this.isUniqueConstraintError(error)) {
+        const existing =
+          (await this.prisma.user.findUnique({
+            where: { firebaseUid: decoded.uid },
+          })) ?? (await this.prisma.user.findUnique({ where: { email } }));
+        if (existing) {
+          return existing;
+        }
+      }
+      throw error;
     }
-
-    const existingByEmail = await this.prisma.user.findUnique({
-      where: { email },
-    });
-
-    if (existingByEmail) {
-      return this.prisma.user.update({
-        where: { id: existingByEmail.id },
-        data: {
-          firebaseUid: decoded.uid,
-          name,
-          avatarUrl,
-        },
-      });
-    }
-
-    return this.prisma.user.create({
-      data: {
-        firebaseUid: decoded.uid,
-        email,
-        name,
-        avatarUrl,
-      },
-    });
   }
 
   async authenticateDevBypass(
@@ -100,17 +114,37 @@ export class AuthService {
 
     const fallbackName = email.split('@')[0] ?? 'Dev User';
     const name = (rawName?.trim() || fallbackName).slice(0, 120);
+    const firebaseUid = `dev:${email}`.slice(0, 128);
 
-    return this.prisma.user.upsert({
-      where: { email },
-      update: rawName?.trim() ? { name } : {},
-      create: {
-        firebaseUid: `dev:${email}`.slice(0, 128),
-        email,
-        name,
-        avatarUrl: null,
-      },
-    });
+    try {
+      return await this.prisma.user.upsert({
+        where: { email },
+        update: rawName?.trim() ? { name } : {},
+        create: {
+          firebaseUid,
+          email,
+          name,
+          avatarUrl: null,
+        },
+      });
+    } catch (error) {
+      if (this.isUniqueConstraintError(error)) {
+        const existing =
+          (await this.prisma.user.findUnique({ where: { email } })) ??
+          (await this.prisma.user.findUnique({ where: { firebaseUid } }));
+        if (existing) {
+          return existing;
+        }
+      }
+      throw error;
+    }
+  }
+
+  private isUniqueConstraintError(error: unknown): boolean {
+    return (
+      error instanceof Prisma.PrismaClientKnownRequestError &&
+      error.code === 'P2002'
+    );
   }
 
   async getMe(userId: string): Promise<AuthMeResponse> {

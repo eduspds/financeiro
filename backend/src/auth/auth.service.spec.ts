@@ -1,5 +1,6 @@
 import { UnauthorizedException } from '@nestjs/common';
 import { Test, TestingModule } from '@nestjs/testing';
+import { Prisma } from '../generated/prisma/client';
 import { SpaceRole, SpaceType } from '../generated/prisma/enums';
 import { PrismaService } from '../prisma/prisma.service';
 import { AuthService } from './auth.service';
@@ -115,6 +116,34 @@ describe('AuthService', () => {
         service.authenticateFromBearer('no-email-token'),
       ).rejects.toThrow(UnauthorizedException);
     });
+
+    it('should recover existing user on P2002 race condition during create', async () => {
+      firebaseAdminMock.verifyIdToken.mockResolvedValue({
+        uid: 'fb-uid-race',
+        email: 'eduardo@example.com',
+        name: 'Eduardo',
+      });
+      const existingUser = {
+        id: 'user-race-1',
+        firebaseUid: 'fb-uid-race',
+        email: 'eduardo@example.com',
+        name: 'Eduardo',
+      };
+      prismaMock.user.findUnique
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(null)
+        .mockResolvedValueOnce(existingUser);
+      prismaMock.user.create.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Unique constraint failed on the fields: (`firebase_uid`)',
+          { code: 'P2002', clientVersion: '7.10.1' },
+        ),
+      );
+
+      const user = await service.authenticateFromBearer('valid-token');
+
+      expect(user).toEqual(existingUser);
+    });
   });
 
   describe('authenticateDevBypass', () => {
@@ -139,6 +168,32 @@ describe('AuthService', () => {
         },
       });
       expect(user.id).toBe('user-dev');
+    });
+
+    it('should recover existing user on P2002 race condition during dev upsert', async () => {
+      const existingUser = {
+        id: 'user-dev-race',
+        email: 'eduardo@exemplo.com',
+        firebaseUid: 'dev:eduardo@exemplo.com',
+        name: 'Eduardo',
+      };
+      prismaMock.user.upsert.mockRejectedValue(
+        new Prisma.PrismaClientKnownRequestError(
+          'Unique constraint failed on the fields: (`firebase_uid`)',
+          { code: 'P2002', clientVersion: '7.10.1' },
+        ),
+      );
+      prismaMock.user.findUnique.mockResolvedValueOnce(existingUser);
+
+      const user = await service.authenticateDevBypass(
+        'eduardo@exemplo.com',
+        'Eduardo',
+      );
+
+      expect(prismaMock.user.findUnique).toHaveBeenCalledWith({
+        where: { email: 'eduardo@exemplo.com' },
+      });
+      expect(user).toEqual(existingUser);
     });
 
     it('should reject invalid dev email', async () => {

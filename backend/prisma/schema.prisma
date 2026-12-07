@@ -78,6 +78,14 @@ enum SpaceInviteStatus {
   @@map("space_invite_status")
 }
 
+enum ScheduleOccurrenceStatus {
+  PENDING
+  PAID
+  SKIPPED
+
+  @@map("schedule_occurrence_status")
+}
+
 model Space {
   id        String    @id @default(uuid()) @db.Uuid
   name      String    @db.VarChar(100)
@@ -90,8 +98,10 @@ model Space {
   transactions  Transaction[]
   importBatches ImportBatch[] @relation("BatchDefaultSpace")
   importItems   ImportItem[]  @relation("ItemTargetSpace")
-  members       SpaceMember[]
-  invites       SpaceInvite[]
+  members        SpaceMember[]
+  invites        SpaceInvite[]
+  paymentManuals PaymentManual[]
+  billSchedules  BillSchedule[]
 
   @@map("spaces")
 }
@@ -165,6 +175,8 @@ model Account {
   transfersTo    Transfer[]          @relation("TransfersTo")
   paidInvoices   CreditCardInvoice[] @relation("InvoicePaidFromAccount")
   importBatches  ImportBatch[]
+  paymentManuals PaymentManual[]
+  billSchedules  BillSchedule[]
 
   @@index([spaceId])
   @@map("accounts")
@@ -237,6 +249,7 @@ model Category {
   space                Space           @relation(fields: [spaceId], references: [id], onDelete: Restrict)
   transactions         Transaction[]
   suggestedImportItems ImportItem[]
+  billSchedules        BillSchedule[]
 
   @@unique([spaceId, type, name])
   @@index([spaceId, type])
@@ -318,4 +331,64 @@ model ImportItem {
   @@index([batchId])
   @@index([fingerprint])
   @@map("import_items")
+}
+
+model PaymentManual {
+  id           String         @id @default(uuid()) @db.Uuid
+  spaceId      String         @map("space_id") @db.Uuid
+  accountId    String?        @map("account_id") @db.Uuid
+  title        String         @db.VarChar(120)
+  accessUrl    String?        @map("access_url") @db.Text
+  instructions String         @db.Text
+  createdAt    DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime       @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  space        Space          @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  account      Account?       @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  schedules    BillSchedule[]
+
+  @@index([spaceId])
+  @@map("payment_manuals")
+}
+
+model BillSchedule {
+  id                      String                   @id @default(uuid()) @db.Uuid
+  spaceId                 String                   @map("space_id") @db.Uuid
+  accountId               String?                  @map("account_id") @db.Uuid
+  categoryId              String?                  @map("category_id") @db.Uuid
+  manualId                String?                  @map("manual_id") @db.Uuid
+  title                   String                   @db.VarChar(120)
+  estimatedAmount         Decimal?                 @map("estimated_amount") @db.Decimal(14, 2)
+  dueDay                  Int                      @map("due_day")
+  adjustToNextBusinessDay Boolean                  @default(true) @map("adjust_to_next_business_day")
+  isActive                Boolean                  @default(true) @map("is_active")
+  notes                   String?                  @db.VarChar(255)
+  createdAt               DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt               DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  space                   Space                    @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  account                 Account?                 @relation(fields: [accountId], references: [id], onDelete: SetNull)
+  category                Category?                @relation(fields: [categoryId], references: [id], onDelete: SetNull)
+  manual                  PaymentManual?           @relation(fields: [manualId], references: [id], onDelete: SetNull)
+  occurrences             BillScheduleOccurrence[]
+
+  @@index([spaceId, isActive])
+  @@map("bill_schedules")
+}
+
+model BillScheduleOccurrence {
+  id             String                   @id @default(uuid()) @db.Uuid
+  scheduleId     String                   @map("schedule_id") @db.Uuid
+  referenceYear  Int                      @map("reference_year")
+  referenceMonth Int                      @map("reference_month")
+  status         ScheduleOccurrenceStatus @default(PENDING)
+  paidAt         DateTime?                @map("paid_at") @db.Timestamptz(3)
+  paidAmount     Decimal?                 @map("paid_amount") @db.Decimal(14, 2)
+  createdAt      DateTime                 @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime                 @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  schedule       BillSchedule             @relation(fields: [scheduleId], references: [id], onDelete: Cascade)
+
+  @@unique([scheduleId, referenceYear, referenceMonth])
+  @@map("bill_schedule_occurrences")
 }

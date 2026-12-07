@@ -7,6 +7,7 @@ import { AuthModule } from './auth/auth.module';
 import { BalancesModule } from './balances/balances.module';
 import { CategoriesModule } from './categories/categories.module';
 import { CreditCardsModule } from './credit-cards/credit-cards.module';
+import { GuidesSchedulesModule } from './guides-schedules/guides-schedules.module';
 import { ImportsModule } from './imports/imports.module';
 import { PrismaModule } from './prisma/prisma.module';
 import { SpacesModule } from './spaces/spaces.module';
@@ -28,6 +29,7 @@ import { TransfersModule } from './transfers/transfers.module';
     CreditCardsModule,
     BalancesModule,
     ImportsModule,
+    GuidesSchedulesModule,
   ],
   controllers: [AppController],
   providers: [AppService],
