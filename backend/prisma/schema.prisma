@@ -1,0 +1,321 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+// Get a free hosted Postgres database in seconds: `npx create-db`
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+  moduleFormat = "cjs"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum SpaceType {
+  PERSONAL
+  SHARED
+
+  @@map("space_type")
+}
+
+enum AccountType {
+  CHECKING
+  CASH
+  SAVINGS
+  VAULT
+  CREDIT_CARD
+
+  @@map("account_type")
+}
+
+enum TransactionType {
+  INCOME
+  EXPENSE
+
+  @@map("transaction_type")
+}
+
+enum InvoiceStatus {
+  OPEN
+  CLOSED
+  PAID
+
+  @@map("invoice_status")
+}
+
+enum ImportBatchStatus {
+  PENDING_REVIEW
+  CONFIRMED
+  CANCELLED
+
+  @@map("import_batch_status")
+}
+
+enum ImportSourceFormat {
+  OFX
+  CSV
+  PDF
+
+  @@map("import_source_format")
+}
+
+enum SpaceRole {
+  OWNER
+  MEMBER
+  VIEWER
+
+  @@map("space_role")
+}
+
+enum SpaceInviteStatus {
+  PENDING
+  ACCEPTED
+  REVOKED
+  EXPIRED
+
+  @@map("space_invite_status")
+}
+
+model Space {
+  id        String    @id @default(uuid()) @db.Uuid
+  name      String    @db.VarChar(100)
+  type      SpaceType
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime  @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  accounts      Account[]
+  categories    Category[]
+  transactions  Transaction[]
+  importBatches ImportBatch[] @relation("BatchDefaultSpace")
+  importItems   ImportItem[]  @relation("ItemTargetSpace")
+  members       SpaceMember[]
+  invites       SpaceInvite[]
+
+  @@map("spaces")
+}
+
+model User {
+  id              String        @id @default(uuid()) @db.Uuid
+  firebaseUid     String        @unique @map("firebase_uid") @db.VarChar(128)
+  email           String        @unique @db.VarChar(255)
+  name            String        @db.VarChar(120)
+  avatarUrl       String?       @map("avatar_url") @db.Text
+  createdAt       DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt       DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  memberships     SpaceMember[]
+  createdInvites  SpaceInvite[] @relation("InviteCreatedBy")
+  acceptedInvites SpaceInvite[] @relation("InviteAcceptedBy")
+
+  @@map("users")
+}
+
+model SpaceMember {
+  id        String    @id @default(uuid()) @db.Uuid
+  spaceId   String    @map("space_id") @db.Uuid
+  userId    String    @map("user_id") @db.Uuid
+  role      SpaceRole @default(MEMBER)
+  createdAt DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  space     Space     @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([spaceId, userId])
+  @@index([userId])
+  @@map("space_members")
+}
+
+model SpaceInvite {
+  id               String            @id @default(uuid()) @db.Uuid
+  spaceId          String            @map("space_id") @db.Uuid
+  code             String            @unique @db.VarChar(32)
+  role             SpaceRole         @default(MEMBER)
+  status           SpaceInviteStatus @default(PENDING)
+  expiresAt        DateTime          @map("expires_at") @db.Timestamptz(3)
+  createdByUserId  String            @map("created_by_user_id") @db.Uuid
+  acceptedByUserId String?           @map("accepted_by_user_id") @db.Uuid
+  acceptedAt       DateTime?         @map("accepted_at") @db.Timestamptz(3)
+  createdAt        DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  space            Space             @relation(fields: [spaceId], references: [id], onDelete: Cascade)
+  createdByUser    User              @relation("InviteCreatedBy", fields: [createdByUserId], references: [id], onDelete: Restrict)
+  acceptedByUser   User?             @relation("InviteAcceptedBy", fields: [acceptedByUserId], references: [id], onDelete: SetNull)
+
+  @@index([spaceId, status])
+  @@map("space_invites")
+}
+
+model Account {
+  id             String      @id @default(uuid()) @db.Uuid
+  spaceId        String      @map("space_id") @db.Uuid
+  name           String      @db.VarChar(100)
+  institution    String?     @db.VarChar(80)
+  type           AccountType
+  initialBalance Decimal     @default(0) @map("initial_balance") @db.Decimal(14, 2)
+  isActive       Boolean     @default(true) @map("is_active")
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  space          Space               @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  creditCard     CreditCard?
+  transactions   Transaction[]
+  transfersFrom  Transfer[]          @relation("TransfersFrom")
+  transfersTo    Transfer[]          @relation("TransfersTo")
+  paidInvoices   CreditCardInvoice[] @relation("InvoicePaidFromAccount")
+  importBatches  ImportBatch[]
+
+  @@index([spaceId])
+  @@map("accounts")
+}
+
+model CreditCard {
+  id          String              @id @default(uuid()) @db.Uuid
+  accountId   String              @unique @map("account_id") @db.Uuid
+  creditLimit Decimal             @map("credit_limit") @db.Decimal(14, 2)
+  closingDay  Int                 @map("closing_day")
+  dueDay      Int                 @map("due_day")
+  createdAt   DateTime            @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime            @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  account     Account             @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  invoices    CreditCardInvoice[]
+
+  @@map("credit_cards")
+}
+
+model CreditCardInvoice {
+  id                String        @id @default(uuid()) @db.Uuid
+  creditCardId      String        @map("credit_card_id") @db.Uuid
+  referenceYear     Int           @map("reference_year")
+  referenceMonth    Int           @map("reference_month")
+  status            InvoiceStatus @default(OPEN)
+  paidAt            DateTime?     @map("paid_at") @db.Timestamptz(3)
+  paidFromAccountId String?       @map("paid_from_account_id") @db.Uuid
+  transferId        String?       @unique @map("transfer_id") @db.Uuid
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  creditCard        CreditCard    @relation(fields: [creditCardId], references: [id], onDelete: Restrict)
+  paidFromAccount   Account?      @relation("InvoicePaidFromAccount", fields: [paidFromAccountId], references: [id], onDelete: Restrict)
+  transfer          Transfer?     @relation(fields: [transferId], references: [id], onDelete: Restrict)
+  transactions      Transaction[]
+
+  @@unique([creditCardId, referenceYear, referenceMonth])
+  @@index([creditCardId, status])
+  @@map("credit_card_invoices")
+}
+
+model Transfer {
+  id                String             @id @default(uuid()) @db.Uuid
+  fromAccountId     String             @map("from_account_id") @db.Uuid
+  toAccountId       String             @map("to_account_id") @db.Uuid
+  amount            Decimal            @db.Decimal(14, 2)
+  description       String?            @db.VarChar(150)
+  date              DateTime           @db.Timestamptz(3)
+  createdAt         DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  fromAccount       Account            @relation("TransfersFrom", fields: [fromAccountId], references: [id], onDelete: Restrict)
+  toAccount         Account            @relation("TransfersTo", fields: [toAccountId], references: [id], onDelete: Restrict)
+  creditCardInvoice CreditCardInvoice?
+
+  @@index([fromAccountId, date])
+  @@index([toAccountId, date])
+  @@map("transfers")
+}
+
+model Category {
+  id           String          @id @default(uuid()) @db.Uuid
+  spaceId      String          @map("space_id") @db.Uuid
+  name         String          @db.VarChar(80)
+  type         TransactionType
+  createdAt    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  space                Space           @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  transactions         Transaction[]
+  suggestedImportItems ImportItem[]
+
+  @@unique([spaceId, type, name])
+  @@index([spaceId, type])
+  @@map("categories")
+}
+
+model Transaction {
+  id                  String          @id @default(uuid()) @db.Uuid
+  spaceId             String          @map("space_id") @db.Uuid
+  accountId           String?         @map("account_id") @db.Uuid
+  categoryId          String?         @map("category_id") @db.Uuid
+  invoiceId           String?         @map("invoice_id") @db.Uuid
+  installmentGroupId  String?         @map("installment_group_id") @db.Uuid
+  installmentNumber   Int?            @map("installment_number")
+  totalInstallments   Int?            @map("total_installments")
+  importedFingerprint String?         @map("imported_fingerprint") @db.VarChar(64)
+  type                TransactionType
+  description         String          @db.VarChar(150)
+  amount              Decimal         @db.Decimal(14, 2)
+  date                DateTime        @db.Timestamptz(3)
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  space               Space              @relation(fields: [spaceId], references: [id], onDelete: Restrict)
+  account             Account?           @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  category            Category?          @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  invoice             CreditCardInvoice? @relation(fields: [invoiceId], references: [id], onDelete: Restrict)
+
+  @@index([spaceId, date])
+  @@index([spaceId, categoryId])
+  @@index([accountId])
+  @@index([accountId, importedFingerprint])
+  @@index([invoiceId])
+  @@map("transactions")
+}
+
+model ImportBatch {
+  id             String             @id @default(uuid()) @db.Uuid
+  defaultSpaceId String             @map("default_space_id") @db.Uuid
+  accountId      String             @map("account_id") @db.Uuid
+  fileName       String             @map("file_name") @db.VarChar(255)
+  sourceFormat   ImportSourceFormat @map("source_format")
+  status         ImportBatchStatus  @default(PENDING_REVIEW)
+  confirmedAt    DateTime?          @map("confirmed_at") @db.Timestamptz(3)
+  createdAt      DateTime           @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt      DateTime           @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  defaultSpace   Space              @relation("BatchDefaultSpace", fields: [defaultSpaceId], references: [id], onDelete: Restrict)
+  account        Account            @relation(fields: [accountId], references: [id], onDelete: Restrict)
+  items          ImportItem[]
+
+  @@index([accountId, status])
+  @@index([defaultSpaceId, createdAt])
+  @@map("import_batches")
+}
+
+model ImportItem {
+  id                           String          @id @default(uuid()) @db.Uuid
+  batchId                      String          @map("batch_id") @db.Uuid
+  targetSpaceId                String          @map("target_space_id") @db.Uuid
+  suggestedCategoryId          String?         @map("suggested_category_id") @db.Uuid
+  type                         TransactionType
+  description                  String          @db.VarChar(150)
+  amount                       Decimal         @db.Decimal(14, 2)
+  date                         DateTime        @db.Timestamptz(3)
+  installmentNumber            Int?            @map("installment_number")
+  totalInstallments            Int?            @map("total_installments")
+  projectRemainingInstallments Boolean         @default(false) @map("project_remaining_installments")
+  fingerprint                  String          @db.VarChar(64)
+  isDuplicate                  Boolean         @default(false) @map("is_duplicate")
+  selected                     Boolean         @default(true)
+  createdAt                    DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt                    DateTime        @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  batch                        ImportBatch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  targetSpace                  Space           @relation("ItemTargetSpace", fields: [targetSpaceId], references: [id], onDelete: Restrict)
+  suggestedCategory            Category?       @relation(fields: [suggestedCategoryId], references: [id], onDelete: SetNull)
+
+  @@index([batchId])
+  @@index([fingerprint])
+  @@map("import_items")
+}
